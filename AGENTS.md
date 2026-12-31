@@ -1,6 +1,6 @@
 # AGENTS.md: guide for AI assistants working on Plevel Watcher
 
-Owner: Pank (GitHub `pankqx`). Goal: local, offline "type `# plevel: <task>` and get code" for VS Code and the terminal, using Ollama.
+Owner: Pank (GitHub `pankqx`). Goal: a local, offline helper for VS Code and the terminal, using Ollama: it reads a whole project part by part, answers questions about it, and writes code for `# plevel: <task>` comments.
 
 ## Hard rules
 - Commit as `pankqx <pankqx@gmail.com>` only. No `Co-Authored-By` trailers, no AI names in commits. Commit small and often.
@@ -14,9 +14,14 @@ Owner: Pank (GitHub `pankqx`). Goal: local, offline "type `# plevel: <task>` and
 |---|---|
 | `plevel_watcher/agent.py` | Engine: comment regex, prompt, `extract_code`, `apply_code`, diff, Ollama streaming, lock helper. |
 | `plevel_watcher/cli.py` | `plevel-watch`: polling watcher, diff + approve loop. |
-| `plevel_watcher/context.py` | Project indexing and keyword retrieval (copied from the Plevel chat app; keep in sync by hand). |
+| `plevel_watcher/context.py` | Project indexing and keyword retrieval (copied from the Plevel chat app, which only runs git differently; keep in sync by hand). Reads `.plevel/notes.json` and `AGENTS.md`. |
 | `vscode-extension/core.js` | JS twin of the engine (pure functions, no `vscode` import). |
 | `vscode-extension/extension.js` | VS Code glue: Enter detection, status bar, diff view, apply, commands. |
+| `vscode-extension/files.js` | Lists files (git first), refuses secrets, outlines definitions, `splitParts`. No vscode, no model. |
+| `vscode-extension/project.js` | `Project`: files in memory, reading order, `named()` files in a question, `search()` for passages. |
+| `vscode-extension/notes.js` | `Notes` (`.plevel/notes.json`, one hash per part) and `learn()`: reads what is new, resumable, reports percent and time left. |
+| `vscode-extension/answer.js` | `answer()`: whole file, file in parts, or best passages; `forComment()` for `# plevel:` comments. |
+| `vscode-extension/panel.js`, `media/` | The side bar. The page only draws the state it gets and sends clicks back. |
 | `tests/vectors/comments.json` | Shared cases. Any change to comment parsing, code extraction or apply behaviour must pass in BOTH languages. |
 | `tools/make_vsix.py` | Builds `dist/plevel-watcher-<version>.vsix` with the standard library (no vsce/npm). |
 | `install.sh` / `uninstall.sh` | Install or update: `plevel-watch` command + `code --install-extension <vsix>`. Uninstall reverses it. |
@@ -30,6 +35,11 @@ Owner: Pank (GitHub `pankqx`). Goal: local, offline "type `# plevel: <task>` and
 - Enter detection: a change with empty range and text `"\n"` plus indent, `e.reason` unset (set means undo/redo), while no request is running.
 - The comment line may move while the model is thinking; apply re-finds it by exact text and refuses if it changed.
 - `.plevel/busy` is the lock the extension holds; the watcher skips work while it is fresh (5 min TTL).
+- Every request uses `plevel.numCtx`. Two different window sizes make Ollama load the model again each time.
+- `learn()` waits while a question or a comment is being answered (`wait`), and saves after every part, so stopping never loses work.
+- Never put secrets in the notes: file names that hold them are refused in `files.js` (`SECRET`). Add new ones there, with a test.
+- `media/panel.js` runs in a browser page: build everything with `textContent`, never `innerHTML`, because the text comes from a model that read somebody's files. Paths a model names go through `openAt`, which refuses anything outside the project.
+- To look at the side bar without VS Code, open `media/panel.html` in Chrome with a stub for `acquireVsCodeApi` and post it a state (see `state()` in `panel.js`).
 - Only the first fenced block of a reply is used; unclosed fences are accepted.
 
 ## Install, update, disable, remove (users and assistants should give these exact steps)
