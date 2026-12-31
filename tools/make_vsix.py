@@ -16,7 +16,7 @@ from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "vscode-extension"
-INCLUDE = ["package.json", "extension.js", "core.js", "README.md"]
+SKIP = {"test", "node_modules"}          # everything else in the folder is part of the extension
 
 CONTENT_TYPES = (
     '<?xml version="1.0" encoding="utf-8"?>\n'
@@ -24,6 +24,11 @@ CONTENT_TYPES = (
     '<Default Extension=".json" ContentType="application/json"/>'
     '<Default Extension=".js" ContentType="application/javascript"/>'
     '<Default Extension=".md" ContentType="text/markdown"/>'
+    '<Default Extension=".txt" ContentType="text/plain"/>'
+    '<Default Extension=".html" ContentType="text/html"/>'
+    '<Default Extension=".css" ContentType="text/css"/>'
+    '<Default Extension=".svg" ContentType="image/svg+xml"/>'
+    '<Default Extension=".png" ContentType="image/png"/>'
     '<Default Extension=".vsixmanifest" ContentType="text/xml"/>'
     "</Types>"
 )
@@ -55,6 +60,7 @@ def manifest(pkg: dict) -> str:
         "<Assets>"
         '<Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>'
         '<Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>'
+        '<Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/media/icon.png" Addressable="true"/>'
         "</Assets>"
         "</PackageManifest>"
     )
@@ -68,10 +74,10 @@ def build(out_dir: Path | None = None) -> Path:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", CONTENT_TYPES)
         z.writestr("extension.vsixmanifest", manifest(pkg))
-        for name in INCLUDE:
-            f = SRC / name
-            if f.exists():
-                z.write(f, f"extension/{name}")
+        for f in sorted(SRC.rglob("*")):
+            name = f.relative_to(SRC).as_posix()
+            if f.is_file() and name.split("/")[0] not in SKIP and not f.name.startswith("."):
+                z.write(f, f"extension/{'LICENSE.txt' if name == 'LICENSE' else name}")   # every file needs a known ending
     return out
 
 

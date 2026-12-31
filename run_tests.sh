@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -eo pipefail      # a failing test behind a pipe must stop this too
 cd "$(dirname "$0")"
 python3 tests/test_agent.py | tail -1
 python3 tests/test_cli.py | tail -1
