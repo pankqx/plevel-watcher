@@ -76,6 +76,14 @@ def test_project_context():
     cmd = agent.find_commands((root / "app.py").read_text())[0]
     msgs = agent.build_messages(cmd, str(root / "app.py"), (root / "app.py").read_text(), p)
     assert "slugify_title" in msgs[0]["content"] and "helpers.py" in msgs[0]["content"]
+    # the rules in AGENTS.md, and what the extension noted about the project
+    (root / "AGENTS.md").write_text("- Never use tabs.\n")
+    p.refresh()
+    assert "Never use tabs" in agent.build_messages(cmd, str(root / "app.py"), "", p)[0]["content"]
+    (root / ".plevel").mkdir()
+    (root / ".plevel" / "notes.json").write_text('{"overview": "Makes slugs.", "rules": "- Only spaces.", "files": {}}')
+    said = agent.build_messages(cmd, str(root / "app.py"), "", p)[0]["content"]
+    assert "Makes slugs." in said and "Only spaces" in said
 
 
 def test_lock():

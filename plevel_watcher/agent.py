@@ -90,14 +90,15 @@ def build_messages(cmd: Command, path: str, text: str, project=None, num_ctx: in
     lang, _ = language_of(path)
     system = SYSTEM_PROMPT
     if project is not None and getattr(project, "file_count", 0):
-        from .context import est_tokens, project_block  # local import keeps startup light
+        from .context import about, est_tokens, project_block  # local import keeps startup light
         rel = os.path.relpath(path, project.root) if os.path.isabs(path) else path
         budget = int(num_ctx * 0.3)
         tree = project.tree_text(min(400, int(budget * 0.3)))
-        chosen, key = project.retrieve(cmd.task + " " + Path(path).name, max(budget - est_tokens(tree), 0))
+        intro = about(project, int(budget * 0.35))
+        chosen, key = project.retrieve(cmd.task + " " + Path(path).name, max(budget - est_tokens(tree) - est_tokens(intro), 0))
         chosen = [c for c in chosen if c.path != rel]
         key = [c for c in key if c.path != rel]
-        system += "\n\n" + project_block(project, chosen, key, tree)
+        system += "\n\n" + project_block(project, chosen, key, tree, intro)
     user = (
         f"File: {path} ({lang})\n\n```\n{file_window(text, cmd.line)}\n```\n\n"
         f"Instruction: {cmd.task}\n"
