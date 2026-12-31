@@ -84,38 +84,70 @@ const LANGS = {
   html: 'HTML', css: 'CSS', yml: 'YAML', yaml: 'YAML', toml: 'TOML', md: 'Markdown', lua: 'Lua',
 };
 
-/** info: {path, text, line, task, tree?: string[], others?: [{path, head}]} */
+const tokens = (text) => Math.ceil(text.length / 3.5);
+
+/** Cut a text to a number of tokens, at the end of a line. */
+function clip(text, max) {
+  if (tokens(text) <= max) return text;
+  const cut = text.slice(0, Math.max(0, Math.floor(max * 3.5)));
+  return (cut.lastIndexOf('\n') > cut.length / 2 ? cut.slice(0, cut.lastIndexOf('\n')) : cut).trimEnd() + '\n...';
+}
+
+/** What is known about the project, best first, as much as fits into `room` tokens.
+ * info: {rules?, overview?, passages?: [{path, from, to, text}], tree?: string[]} */
+function projectPart(info, room) {
+  const out = [];
+  let left = room;
+  const add = (title, text, share) => {
+    if (!text || left < 60) return;
+    const body = clip(text, Math.min(left - 20, Math.floor(room * share)));
+    out.push(`${title}\n${body}`);
+    left -= tokens(title) + tokens(body) + 2;
+  };
+  add('Rules of this project. Follow them:', info.rules, 0.3);
+  add('What this project is:', info.overview, 0.2);
+  const code = [];
+  for (const p of info.passages || []) {
+    const piece = `### ${p.path}, lines ${p.from}-${p.to}\n\`\`\`\n${p.text}\n\`\`\``;
+    if (tokens(piece) + 20 > left) continue;
+    code.push(piece);
+    left -= tokens(piece) + 2;
+  }
+  if (code.length) out.push('Code from other files of the project (use it if relevant):\n' + code.join('\n\n'));
+  if (info.tree && info.tree.length) add('Project files:', info.tree.join('\n'), 0.25);
+  return out.join('\n\n');
+}
+
+/** info: {path, text, line, task, rules?, overview?, passages?, tree?, numCtx?, maxTokens?} */
 function buildMessages(info) {
   const ext = (info.path.split('.').pop() || '').toLowerCase();
   const lang = LANGS[ext] || 'code';
-  let system = SYSTEM_PROMPT;
-  if (info.tree && info.tree.length) {
-    system += '\n\nProject files:\n' + info.tree.join('\n');
-  }
-  if (info.others && info.others.length) {
-    system += '\n\nOther open files (use them if relevant):\n' +
-      info.others.map((o) => `### ${o.path}\n\`\`\`\n${o.head}\n\`\`\``).join('\n\n');
-  }
   const user =
     `File: ${info.path} (${lang})\n\n\`\`\`\n${fileWindow(info.text, info.line)}\n\`\`\`\n\n` +
     `Instruction: ${info.task}\n` +
     'Reply with the code that replaces the instruction comment, in one fenced code block.';
-  return [{ role: 'system', content: system }, { role: 'user', content: user }];
+  // the file itself comes first; the rest of the project gets what is left of the window
+  const room = (info.numCtx || 4096) - (info.maxTokens || 1024) - tokens(SYSTEM_PROMPT) - tokens(user) - 120;
+  const about = projectPart(info, room);
+  return [{ role: 'system', content: about ? `${SYSTEM_PROMPT}\n\n${about}` : SYSTEM_PROMPT }, { role: 'user', content: user }];
 }
 
-/** Streams a chat reply from Ollama. Returns the full text. `fetchImpl` and `signal` are injectable. */
-async function streamChat({ host, model, messages, temperature, numCtx, maxTokens, signal, onToken, fetchImpl }) {
+/** Streams a chat reply from Ollama. Returns the full text. `fetchImpl` and `signal` are injectable.
+ * `think: false` skips the hidden reasoning some models do first. `onStats` gets Ollama's timings. */
+async function streamChat({ host, model, messages, temperature, numCtx, maxTokens, signal, onToken, onStats, think, fetchImpl }) {
   const f = fetchImpl || fetch;
-  const res = await f(host.replace(/\/$/, '') + '/api/chat', {
+  const ask = (extra) => f(host.replace(/\/$/, '') + '/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, stream: true, options: { temperature, num_ctx: numCtx, num_predict: maxTokens || 1024 } }),
+    body: JSON.stringify({ model, messages, stream: true, ...extra, options: { temperature, num_ctx: numCtx, num_predict: maxTokens || 1024 } }),
     signal,
   });
+  let res = await ask(think === undefined ? {} : { think });
   if (!res.ok) {
     let detail = '';
     try { detail = (await res.text()).slice(0, 200); } catch (e) { /* ignore */ }
-    throw new Error(`Ollama answered ${res.status}. ${detail}`);
+    if (think !== undefined && /think/i.test(detail)) res = await ask({});      // this model has nothing to switch off
+    if (!res.ok) throw new Error(`Ollama answered ${res.status}. ${detail}`);
   }
   const decoder = new TextDecoder();
   let buf = '';
@@ -126,6 +158,7 @@ async function streamChat({ host, model, messages, temperature, numCtx, maxToken
     if (obj.error) throw new Error(obj.error);
     const piece = obj.message && obj.message.content;
     if (piece) { full += piece; if (onToken) onToken(piece); }
+    if (obj.done && onStats) onStats(obj);
   };
   for await (const chunk of res.body) {
     buf += decoder.decode(chunk, { stream: true });
@@ -136,4 +169,4 @@ async function streamChat({ host, model, messages, temperature, numCtx, maxToken
   return full;
 }
 
-module.exports = { COMMENT_RE, SYSTEM_PROMPT, parseCommentLine, extractCode, reindent, applyCode, fileWindow, buildMessages, streamChat };
+module.exports = { COMMENT_RE, SYSTEM_PROMPT, parseCommentLine, extractCode, reindent, applyCode, fileWindow, buildMessages, projectPart, clip, tokens, streamChat };

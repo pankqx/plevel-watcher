@@ -31,9 +31,9 @@ test('stale line is refused', () => {
   assert.throws(() => core.applyCode('x\n# plevel: other\n', 1, '# plevel: add y', 'y = 2', false));
 });
 
-test('buildMessages includes file window, tree and open files', () => {
+test('buildMessages includes file window, tree and code from other files', () => {
   const text = Array.from({ length: 500 }, (_, i) => `line${i}`).join('\n') + '\n# plevel: do it\n';
-  const msgs = core.buildMessages({ path: 'a/app.py', text, line: 500, task: 'do it', tree: ['a/app.py', 'b/util.py'], others: [{ path: 'b/util.py', head: 'def helper(): pass' }] });
+  const msgs = core.buildMessages({ path: 'a/app.py', text, line: 500, task: 'do it', tree: ['a/app.py', 'b/util.py'], passages: [{ path: 'b/util.py', from: 1, to: 1, text: 'def helper(): pass' }], numCtx: 8192 });
   assert.match(msgs[0].content, /b\/util.py/);
   assert.match(msgs[0].content, /def helper/);
   assert.match(msgs[1].content, /Python/);
