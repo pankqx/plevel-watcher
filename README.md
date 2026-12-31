@@ -18,6 +18,8 @@ If you have both running, the extension creates `.plevel/busy` while it works so
 
 ## Reading a whole project
 
+![The side bar: reading a project, what it found, an answer with its sources (sample data)](docs/side-bar.png)
+
 A 4 GB graphics card can look at a few hundred lines at once, never at a codebase. So Plevel reads the way you would read a thick book: in parts, with notes.
 
 1. Every file is cut into parts that fit, at the start of a function or class where possible.
