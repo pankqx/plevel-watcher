@@ -8,6 +8,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const servers = [];
+test.after(() => servers.forEach((s) => { s.closeAllConnections(); s.close(); }));      // also after a failed test, or node never ends
+
 const REPLY = 'Sure:\n```python\ndef add(a, b):\n    return a + b\n```\n';
 
 function startOllama(reply = REPLY, hang = false) {
@@ -15,9 +18,10 @@ function startOllama(reply = REPLY, hang = false) {
     const server = http.createServer((req, res) => {
       let body = '';
       req.on('data', (d) => (body += d));
-      req.on('end', () => {
+      req.on('end', async () => {
         server.lastBody = body ? JSON.parse(body) : null;
         (server.bodies = server.bodies || []).push({ url: req.url, body: server.lastBody });
+        if (server.delay) await new Promise((r) => setTimeout(r, server.delay));
         if (hang && req.url === '/api/chat') { res.writeHead(200); res.write(JSON.stringify({ message: { content: 'x' }, done: false }) + '\n'); return; }
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
         const words = reply.split(' ');
@@ -25,6 +29,7 @@ function startOllama(reply = REPLY, hang = false) {
         res.end(JSON.stringify({ done: true, message: { content: '' } }) + '\n');
       });
     });
+    servers.push(server);
     server.listen(0, '127.0.0.1', () => resolve(server));
   });
 }
@@ -331,6 +336,7 @@ test('stops reading and asking; says so when Ollama is away', async () => {
 test('reading waits while a question is answered', async () => {
   const env = await setup(undefined, 'word '.repeat(40));
   put(env, { ...CODE, 'b.py': CODE['shop.py'].replace(/order/g, 'cart'), 'c.py': CODE['shop.py'].replace(/order/g, 'user') });
+  env.server.delay = 60;
   const p = openPanel(env);
   const reading = p.send({ type: 'read' });
   await until(() => p.last() && p.last().learning);
@@ -338,6 +344,9 @@ test('reading waits while a question is answered', async () => {
   await Promise.all([reading, asking]);
   assert.strictEqual(p.last().chat[0].state, 'done');
   assert.strictEqual(p.last().project.known, 4);
+  const chats = env.server.bodies.filter((b) => b.url === '/api/chat').map((b) => b.body.messages[1].content);
+  const at = chats.findIndex((c) => c.includes('Question: cart total?'));
+  assert.ok(at > 0 && at < chats.length - 1, 'the question went in between, not to the end of the queue');
   env.server.close();
 });
 

@@ -98,6 +98,8 @@ test('reads everything once, then only what changed', async () => {
   assert.ok(pct[pct.length - 2] > 60);
   assert.ok(fs.existsSync(path.join(root, '.plevel', 'notes.md')) && fs.readFileSync(path.join(root, '.plevel', '.gitignore'), 'utf8') === '*\n');
 
+  assert.strictEqual(fs.readFileSync(path.join(root, '.plevel', 'notes.md'), 'utf8').split('### Top folder').length, 2);
+
   // nothing changed: nothing is asked
   const again = pretend();
   const n2 = new Notes(root);

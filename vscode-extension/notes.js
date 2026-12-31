@@ -64,7 +64,8 @@ class Notes {
     if (d.rules) out.push('## Rules it follows', '', d.rules, '');
     out.push('## File by file', '');
     let dir = null;
-    for (const p of Object.keys(d.files).sort()) {
+    const folder = (p) => (path.posix.dirname(p) === '.' ? '' : path.posix.dirname(p));
+    for (const p of Object.keys(d.files).sort((a, b) => (folder(a) === folder(b) ? (a < b ? -1 : 1) : folder(a) < folder(b) ? -1 : 1))) {
       if (path.posix.dirname(p) !== dir) { dir = path.posix.dirname(p); out.push(`### ${dir === '.' ? 'Top folder' : dir}`, ''); }
       const n = d.files[p];
       out.push(`**${path.posix.basename(p)}** (${n.lines} lines). ${n.note.replace(/\n/g, ' ')}`, '');
