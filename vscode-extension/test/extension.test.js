@@ -41,6 +41,7 @@ function makeVscode(root, host, choices) {
   class WorkspaceEdit { constructor() { this.edits = []; } replace(uri, range, text) { this.edits.push({ uri, range, text }); } }
   const docs = [];
   const closedTabs = [];
+  const shown = [];
   class TabInputTextDiff { constructor(o, m) { this.original = o; this.modified = m; } }
   class Doc {
     constructor(name, text) { this.uri = { scheme: 'file', fsPath: path.join(root, name), toString: () => 'file://' + path.join(root, name) }; this.lines = text.split('\n'); }
@@ -49,7 +50,7 @@ function makeVscode(root, host, choices) {
     lineAt(i) { return { text: this.lines[i] }; }
   }
   const vscode = {
-    Uri: { parse: (s) => ({ scheme: s.split(':')[0], fsPath: s, toString: () => s }) },
+    Uri: { parse: (s) => ({ scheme: s.split(':')[0], fsPath: s, toString: () => s }), file: (f) => ({ scheme: 'file', fsPath: f, toString: () => 'file://' + f }) },
     Range, Position, WorkspaceEdit, TabInputTextDiff,
     StatusBarAlignment: { Right: 2 }, ConfigurationTarget: { Global: 1 },
     workspace: {
@@ -60,6 +61,8 @@ function makeVscode(root, host, choices) {
       findFiles: async () => [{ fsPath: path.join(root, 'app.py') }, { fsPath: path.join(root, 'util.py') }],
       getConfiguration: () => ({ get: (k, d) => (k in config ? config[k] : d), update: async (k, v) => { config[k] = v; } }),
       onDidChangeTextDocument: (h) => { handlers.change = h; return { dispose() {} }; },
+      onDidSaveTextDocument: (h) => { handlers.save = h; return { dispose() {} }; },
+      openTextDocument: async (u) => ({ uri: u, lineCount: 50 }),
       onDidChangeConfiguration: (h) => { handlers.config = h; return { dispose() {} }; },
       registerTextDocumentContentProvider: (s, p) => { handlers.provider = p; return { dispose() {} }; },
       applyEdit: async (edit) => {
@@ -84,6 +87,9 @@ function makeVscode(root, host, choices) {
       tabGroups: { get all() { return [{ tabs }]; }, close: async (tab) => { closedTabs.push(tab); tabs.splice(tabs.indexOf(tab), 1); } },
       showQuickPick: async () => undefined,
       activeTextEditor: null,
+      showInputBox: async () => undefined,
+      showTextDocument: async (d, o) => { shown.push([d.uri.fsPath, o]); },
+      registerWebviewViewProvider: (id, p) => { handlers.panel = p; return { dispose() {} }; },
     },
     commands: {
       registerCommand: (id, fn) => { commands[id] = fn; return { dispose() {} }; },
@@ -93,7 +99,7 @@ function makeVscode(root, host, choices) {
       },
     },
   };
-  return { vscode, handlers, commands, executed, messages, config, docs, Doc, closedTabs, tabs };
+  return { vscode, handlers, commands, executed, messages, config, docs, Doc, closedTabs, tabs, shown };
 }
 
 async function setup(choice, reply, hang = false) {
@@ -104,10 +110,10 @@ async function setup(choice, reply, hang = false) {
   const env = makeVscode(root, host, choices);
   const origLoad = Module._load;
   Module._load = function (request, ...rest) { return request === 'vscode' ? env.vscode : origLoad.call(this, request, ...rest); };
-  delete require.cache[require.resolve('../extension')];
+  for (const f of ['../extension', '../panel']) delete require.cache[require.resolve(f)];
   const ext = require('../extension');
   Module._load = origLoad;
-  const ctx = { subscriptions: [] };
+  const ctx = { subscriptions: [], extensionPath: path.join(__dirname, '..') };
   ext.activate(ctx);
   return { ...env, ext, server, root, choices };
 }
@@ -242,5 +248,119 @@ test('startWatcher opens a terminal with the model', async () => {
   const env = await setup('Apply');
   env.commands['plevel.startWatcher']();
   assert.strictEqual(env.vscode.window.terminals[0].sent[0], 'plevel-watch --model m');
+  env.server.close();
+});
+
+// ------------------------------------------------------------------ side bar
+function openPanel(env) {
+  const posts = [];
+  let hear;
+  const view = { visible: true, webview: { cspSource: 'vscode-resource:', asWebviewUri: (u) => 'res:' + u.fsPath, postMessage: (m) => { posts.push(m); }, onDidReceiveMessage: (h) => { hear = h; } } };
+  env.handlers.panel.resolveWebviewView(view);
+  return { view, posts, send: (m) => hear(m), last: () => posts.filter((p) => p.type === 'state').pop() };
+}
+const until = async (ok) => { for (let i = 0; i < 300 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(ok(), 'gave up waiting'); };
+const put = (env, files) => { for (const [n, t] of Object.entries(files)) fs.writeFileSync(path.join(env.root, n), t); };
+const CODE = { 'AGENTS.md': '# Rules\n\n- Never use tabs.\n', 'shop.py': 'def order_total(items):\n    """Adds up the prices of an order."""\n    return sum(i.price for i in items)\n' + '# more words about orders\n'.repeat(30) };
+
+test('the side bar page is locked down and complete', async () => {
+  const env = await setup();
+  const { view } = openPanel(env);
+  const html = view.webview.html;
+  assert.ok(!html.includes('{{'), 'every placeholder is filled');
+  assert.match(html, /default-src 'none'; style-src vscode-resource:; script-src 'nonce-[0-9a-f]{32}'/);
+  assert.ok(!/ on\w+=/.test(html) && !html.includes('http://') && !html.includes('https://'));
+  assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(fs.readFileSync(path.join(__dirname, '../media/panel.js'), 'utf8')), 'model text never becomes markup');
+  env.server.close();
+});
+
+test('reads the project from the side bar, then answers from it', async () => {
+  const env = await setup(undefined, 'Adds up prices in `shop.py`.');
+  put(env, CODE);
+  const p = openPanel(env);
+  await p.send({ type: 'ready' });
+  assert.deepStrictEqual([p.last().project.files, p.last().project.known, p.last().todo.files, p.last().project.guide], [2, 0, 2, 'AGENTS.md']);
+  await p.send({ type: 'read' });
+  assert.deepStrictEqual([p.last().project.known, p.last().todo.files, p.last().learning], [2, 0, null]);
+  assert.ok(p.posts.some((m) => m.learning && m.learning.file === 'shop.py' && m.learning.percent < 100));
+  assert.match(p.last().project.overview, /Adds up prices/);
+  const chats = env.server.bodies.filter((b) => b.url === '/api/chat').map((b) => b.body);
+  assert.ok(chats.every((b) => b.think === false && b.options.num_ctx === 4096), 'one window size, or Ollama loads the model again');
+  await p.send({ type: 'ask', text: 'How is the order total made?' });
+  const turn = p.last().chat[0];
+  assert.deepStrictEqual([turn.state, turn.a, turn.sources[0].path], ['done', 'Adds up prices in `shop.py`.', 'shop.py']);
+  assert.ok(p.posts.filter((m) => m.type === 'token').length > 2, 'the answer appears while it is written');
+  assert.match(env.server.lastBody.messages[1].content, /def order_total/);
+  // a comment in the editor now knows the rules and the other file
+  const doc = new env.Doc('new.py', '# plevel: print the order total');
+  env.docs.push(doc);
+  await pressEnterOn(env, doc, 0);
+  const sys = env.server.lastBody.messages[0].content;
+  assert.ok(sys.includes('Never use tabs') && sys.includes('def order_total'), sys);
+  // a saved change is noticed
+  fs.appendFileSync(path.join(env.root, 'shop.py'), 'X = 1\n');
+  env.handlers.save();
+  await until(() => p.last().todo.files === 1);
+  env.server.close();
+});
+
+test('stops reading and asking; says so when Ollama is away', async () => {
+  const env = await setup(undefined, REPLY, true);
+  put(env, CODE);
+  const p = openPanel(env);
+  const reading = p.send({ type: 'read' });
+  await until(() => p.last() && p.last().learning && env.server.lastBody);
+  await p.send({ type: 'stopReading' });
+  await reading;
+  assert.strictEqual(p.last().learning, null);
+  assert.strictEqual(p.last().problem, '');
+  const asking = p.send({ type: 'ask', text: 'order total?' });
+  await until(() => p.last().asking && p.posts.some((m) => m.type === 'token'));
+  await env.commands['plevel.stop']();
+  await asking;
+  assert.strictEqual(p.last().chat[0].state, 'stopped');
+  env.config.host = 'http://127.0.0.1:1';
+  await p.send({ type: 'read' });
+  assert.match(p.last().problem, /Can't reach Ollama/);
+  await p.send({ type: 'ask', text: 'order total?' });
+  assert.match(p.last().chat[1].error, /Can't reach Ollama/);
+  env.server.closeAllConnections();
+  env.server.close();
+});
+
+test('reading waits while a question is answered', async () => {
+  const env = await setup(undefined, 'word '.repeat(40));
+  put(env, { ...CODE, 'b.py': CODE['shop.py'].replace(/order/g, 'cart'), 'c.py': CODE['shop.py'].replace(/order/g, 'user') });
+  const p = openPanel(env);
+  const reading = p.send({ type: 'read' });
+  await until(() => p.last() && p.last().learning);
+  const asking = p.send({ type: 'ask', text: 'cart total?' });
+  await Promise.all([reading, asking]);
+  assert.strictEqual(p.last().chat[0].state, 'done');
+  assert.strictEqual(p.last().project.known, 4);
+  env.server.close();
+});
+
+test('opens only files inside the project', async () => {
+  const env = await setup();
+  put(env, CODE);
+  const p = openPanel(env);
+  await p.send({ type: 'ready' });
+  await p.send({ type: 'open', path: '../../etc/passwd' });
+  await p.send({ type: 'open', path: 'nothing.py' });
+  assert.strictEqual(env.shown.length, 0);
+  await p.send({ type: 'open', path: 'shop.py', from: 2, to: 3 });
+  assert.strictEqual(env.shown[0][0], path.join(env.root, 'shop.py'));
+  assert.strictEqual(env.shown[0][1].selection.start.line, 1);
+  env.server.close();
+});
+
+test('read a file from the explorer menu', async () => {
+  const env = await setup(undefined, 'It adds.');
+  put(env, CODE);
+  const p = openPanel(env);
+  await env.commands['plevel.readFile']({ fsPath: path.join(env.root, 'shop.py') });
+  assert.match(p.last().chat[0].q, /Summarise shop\.py/);
+  assert.deepStrictEqual(p.last().chat[0].sources, [{ path: 'shop.py', from: 1, to: 34 }]);
   env.server.close();
 });

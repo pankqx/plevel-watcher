@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{source}}; script-src 'nonce-{{nonce}}';">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="{{css}}">
+<title>Plevel</title>
+</head>
+<body>
+<header>
+  <svg id="weed" viewBox="0 0 106 100" role="img" aria-label="Plevel">
+    <defs><clipPath id="leaf"><path d="M-5 0C12.3-32.2 48.3-32.2 67 0C48.3 31.2 12.3 31.2-5 0Z"/></clipPath></defs>
+    <path class="stem" d="M28 99C22 78 31 58 27 34"/>
+    <g transform="translate(27 77) rotate(-148)"><path class="mint" d="M-.5 0C6-9.3 19.5-9.3 26.5 0C19.5 9 6 9-.5 0Z"/><path class="hair" d="M3 0C9-3.4 17-3.4 23 0"/></g>
+    <g class="eye" transform="translate(27 34) rotate(-9)">
+      <path class="rim" d="M-5 0C12.3-32.2 48.3-32.2 67 0C48.3 31.2 12.3 31.2-5 0Z"/>
+      <path class="bone" d="M-5 0C12.3-32.2 48.3-32.2 67 0C48.3 31.2 12.3 31.2-5 0Z"/>
+      <g clip-path="url(#leaf)">
+        <g class="iris"><circle class="red" cx="34.7" cy="3.1" r="13.2"/><circle class="ink" cx="34.7" cy="3.1" r="6.9"/><circle class="bone" cx="30" cy="-1.6" r="2.7"/></g>
+        <path class="lid mint"/>
+        <g class="lash"><path d="M6-9L-6-32M15-10L6-36M24-10L18-37M31-10L31-38M38-10L44-37M47-10L56-36M56-8L68-31"/></g>
+      </g>
+      <path class="lidline"/>
+    </g>
+  </svg>
+  <div class="who"><h1 id="name">Plevel</h1><p id="status"></p></div>
+</header>
+
+<section id="reading" hidden>
+  <div class="row"><strong id="pct" aria-live="off">0%</strong><span id="left"></span></div>
+  <svg id="vine" viewBox="0 0 300 16" preserveAspectRatio="none" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+    <path class="rest" d="M2 9C40 1 70 15 110 8S190 2 225 9 275 12 298 7"/><clipPath id="done"><rect y="-4" width="300" height="24"/></clipPath><path class="live" clip-path="url(#done)" d="M2 9C40 1 70 15 110 8S190 2 225 9 275 12 298 7"/>
+  </svg>
+  <p id="doing"></p>
+</section>
+<p id="problem" role="alert" hidden></p>
+<div id="actions"></div>
+
+<main id="chat" aria-live="polite"></main>
+
+<form id="ask">
+  <textarea id="box" rows="1" placeholder="Ask about this project" aria-label="Ask about this project"></textarea>
+  <div class="tools">
+    <button type="button" id="file" class="quiet" title="Choose one file, also a very large one. Plevel reads it part by part, from the first line to the last.">Read a file</button>
+    <label title="Reads up to 24 passages one by one before it answers. Slower, and better when the answer is spread over many files."><input type="checkbox" id="thorough"> Thorough</label>
+    <button type="submit" id="send" title="Ask (Enter)">Ask</button>
+  </div>
+</form>
+<script nonce="{{nonce}}" src="{{js}}"></script>
+</body>
+</html>

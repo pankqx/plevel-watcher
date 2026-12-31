@@ -3,12 +3,15 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const core = require('./core');
+const { Panel } = require('./panel');
+const { forComment } = require('./answer');
 
 const SCHEME = 'plevel-proposal';
 const LOCK = path.join('.plevel', 'busy');
 
 let statusItem;
 let running = null; // {abort: AbortController}
+let panel = null;
 const proposals = new Map(); // uri string -> proposed file text
 
 function cfg() {
@@ -18,7 +21,7 @@ function cfg() {
     host: c.get('host', 'http://127.0.0.1:11434'),
     model: c.get('model', 'qwen2.5-coder:1.5b'),
     temperature: c.get('temperature', 0.2),
-    numCtx: c.get('numCtx', 4096),
+    numCtx: c.get('numCtx', 8192),
     maxTokens: c.get('maxTokens', 1024),
     approval: c.get('approval', 'diff'),
     keepComment: c.get('keepComment', false),
@@ -60,6 +63,7 @@ async function unloadModel() {
 
 function stopEverything() {
   if (running) running.abort.abort();
+  if (panel) { panel.stopReading(); panel.stopAsking(); }
   return unloadModel();
 }
 
@@ -77,18 +81,15 @@ function setLock(root, on) {
   } catch (e) { /* the lock is a courtesy; never fail the request because of it */ }
 }
 
-async function gatherContext(doc) {
-  const out = { tree: [], others: [] };
+/** What the model should know besides the file itself: the project's rules, what the project is, and the
+ * passages of other files that fit the task. Works without notes too, only less well. */
+async function gatherContext(doc, line, task, numCtx) {
   try {
-    const files = await vscode.workspace.findFiles('**/*', '**/{node_modules,.git,.venv,venv,dist,build,__pycache__,.plevel}/**', 120);
-    out.tree = files.map((u) => vscode.workspace.asRelativePath(u)).sort();
-  } catch (e) { /* no workspace */ }
-  for (const d of vscode.workspace.textDocuments) {
-    if (out.others.length >= 3) break;
-    if (d === doc || d.uri.scheme !== 'file' || d.getText().length > 60000) continue;
-    out.others.push({ path: vscode.workspace.asRelativePath(d.uri), head: d.getText().split('\n').slice(0, 60).join('\n') });
-  }
-  return out;
+    const project = await panel.open();
+    if (!project || doc.uri.scheme !== 'file' || !doc.uri.fsPath.startsWith(project.root + path.sep)) return {};
+    const here = path.relative(project.root, doc.uri.fsPath).split(path.sep).join('/');
+    return { ...forComment(project, panel.notes, { path: here, text: doc.getText(), line, task, numCtx }), tree: [...project.files.keys()].slice(0, 120) };
+  } catch (e) { return {}; }        // a comment must work even when the project can't be read
 }
 
 const REQUEST_TIMEOUT_MS = 3 * 60 * 1000; // never stay in "thinking" longer than this
@@ -154,13 +155,13 @@ async function run(doc, line) {
   setLock(root, true);
   updateStatus('working');
   try {
-    const ctx = await gatherContext(doc);
+    const ctx = await gatherContext(doc, line, parsed.task, c.numCtx);
     const messages = core.buildMessages({
       path: vscode.workspace.asRelativePath(doc.uri), text: doc.getText(), line, task: parsed.task,
-      tree: ctx.tree, others: ctx.others,
+      ...ctx, numCtx: c.numCtx, maxTokens: c.maxTokens,
     });
     const reply = await core.streamChat({
-      host: c.host, model: c.model, messages, temperature: c.temperature, numCtx: c.numCtx, maxTokens: c.maxTokens, signal: abort.signal,
+      host: c.host, model: c.model, messages, temperature: c.temperature, numCtx: c.numCtx, maxTokens: c.maxTokens, think: false, signal: abort.signal,
     });
     const code = core.extractCode(reply);
     if (!code.trim()) throw new Error('the model returned nothing');
@@ -177,7 +178,7 @@ async function run(doc, line) {
     else if (err && err.name === 'AbortError') vscode.window.setStatusBarMessage('Plevel: stopped', 3000);
     else {
       const msg = String(err && err.message || err);
-      const hint = /fetch failed|ECONNREFUSED/i.test(msg) ? ' Is Ollama running? (sudo systemctl start ollama)' : '';
+      const hint = /fetch failed|ECONNREFUSED/i.test(msg) ? ' Is Ollama running?' + (process.platform === 'linux' ? ' (sudo systemctl start ollama)' : '') : '';
       vscode.window.showErrorMessage(`Plevel: ${msg}${hint}`);
     }
   } finally {
@@ -215,6 +216,10 @@ function activate(context) {
       }
     }
   }));
+
+  panel = new Panel(context, cfg, () => !!running);
+  context.subscriptions.push(vscode.window.registerWebviewViewProvider('plevel.panel', panel, { webviewOptions: { retainContextWhenHidden: true } }));
+  context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(() => panel.lookSoon()));
 
   const reg = (id, fn) => context.subscriptions.push(vscode.commands.registerCommand(id, fn));
 
@@ -255,11 +260,24 @@ function activate(context) {
     term.sendText(`${c.watcherCommand} --model ${c.model}`);
   });
 
+  reg('plevel.read', async () => { await panel.focus(); await panel.read(); });
+  reg('plevel.readFile', async (uri) => {
+    const root = panel.root();
+    const full = uri && uri.fsPath;
+    await panel.readFile(full && root && full.startsWith(root + path.sep) ? path.relative(root, full).split(path.sep).join('/') : '');
+  });
+  reg('plevel.ask', async () => {
+    const q = await vscode.window.showInputBox({ prompt: 'Ask about this project', placeHolder: 'Where is the login checked?' });
+    if (q) { await panel.focus(); await panel.ask(q); }
+  });
+  reg('plevel.notes', () => panel.openNotes());
+  reg('plevel.forget', () => panel.forget());
+
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
-    if (e.affectsConfiguration('plevel')) updateStatus(running ? 'working' : 'idle');
+    if (e.affectsConfiguration('plevel')) { updateStatus(running ? 'working' : 'idle'); panel.show(); }
   }));
 }
 
 function deactivate() { return stopEverything(); }
 
-module.exports = { activate, deactivate, isEnterKey };
+module.exports = { activate, deactivate, isEnterKey, getPanel: () => panel };

@@ -1,16 +1,28 @@
 {
   "name": "plevel-watcher",
   "displayName": "Plevel Watcher",
-  "description": "Type `# plevel: <task>` and press Enter: a local Ollama model writes the code. Offline, with diff approval.",
-  "version": "0.1.0",
+  "description": "A local Ollama model that reads your whole project, answers questions about it, and writes code where you type `# plevel: <task>`. Offline, with diff approval.",
+  "version": "0.2.0",
   "publisher": "pankqx",
   "license": "MIT",
+  "icon": "media/icon.png",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Programming Languages", "Machine Learning", "Other"],
   "main": "./extension.js",
   "activationEvents": ["onStartupFinished"],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "plevel", "title": "Plevel", "icon": "media/bar.svg" }]
+    },
+    "views": {
+      "plevel": [{ "type": "webview", "id": "plevel.panel", "name": "Project", "icon": "media/bar.svg" }]
+    },
     "commands": [
+      { "command": "plevel.read", "title": "Plevel: Read this project" },
+      { "command": "plevel.readFile", "title": "Plevel: Read a file in full" },
+      { "command": "plevel.ask", "title": "Plevel: Ask about this project" },
+      { "command": "plevel.notes", "title": "Plevel: Show the notes about this project" },
+      { "command": "plevel.forget", "title": "Plevel: Forget the notes about this project" },
       { "command": "plevel.run", "title": "Plevel: Run on this line" },
       { "command": "plevel.cancel", "title": "Plevel: Cancel current request" },
       { "command": "plevel.stop", "title": "Plevel: Stop and unload model" },
@@ -18,6 +30,9 @@
       { "command": "plevel.pickModel", "title": "Plevel: Choose model" },
       { "command": "plevel.startWatcher", "title": "Plevel: Start project watcher in terminal" }
     ],
+    "menus": {
+      "explorer/context": [{ "command": "plevel.readFile", "when": "!explorerResourceIsFolder", "group": "7_modification@9" }]
+    },
     "keybindings": [
       { "command": "plevel.run", "key": "ctrl+alt+p", "when": "editorTextFocus" },
       { "command": "plevel.toggle", "key": "ctrl+alt+o" },
@@ -31,7 +46,7 @@
         "plevel.model": { "type": "string", "default": "qwen2.5-coder:1.5b", "description": "Ollama model used to write code." },
         "plevel.temperature": { "type": "number", "default": 0.2, "description": "Lower is more predictable." },
         "plevel.maxTokens": { "type": "number", "default": 1024, "description": "Longest answer, in tokens. Keeps a runaway answer from running forever." },
-        "plevel.numCtx": { "type": "number", "default": 4096, "description": "Context window in tokens." },
+        "plevel.numCtx": { "type": "number", "default": 8192, "description": "Context window in tokens. More lets the model see more code at once and needs more memory." },
         "plevel.approval": { "type": "string", "enum": ["diff", "direct"], "default": "diff", "description": "diff: show a diff and ask first. direct: write immediately (use git as your undo)." },
         "plevel.keepComment": { "type": "boolean", "default": false, "description": "Keep the `# plevel:` comment above the generated code." },
         "plevel.watcherCommand": { "type": "string", "default": "plevel-watch", "description": "Command that starts the terminal watcher." }
