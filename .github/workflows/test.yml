@@ -1,0 +1,40 @@
+# Runs the tests, then the extension inside a real VS Code. The .vsix is under "Artifacts".
+name: Test
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: ./run_tests.sh
+      - run: python3 tools/make_vsix.py
+      - name: Get VS Code
+        run: |
+          curl -fsSL "https://update.code.visualstudio.com/latest/linux-x64/stable" -o /tmp/code.tar.gz
+          tar -xzf /tmp/code.tar.gz -C /tmp
+      - name: The package installs
+        run: |
+          code() { /tmp/VSCode-linux-x64/bin/code --no-sandbox --user-data-dir /tmp/user --extensions-dir /tmp/ext "$@"; }
+          code --install-extension dist/plevel-watcher-*.vsix
+          code --list-extensions | grep -x pankqx.plevel-watcher
+      - name: It works in the real editor
+        run: |
+          mkdir -p /tmp/project
+          xvfb-run -a /tmp/VSCode-linux-x64/code --no-sandbox --disable-gpu --disable-workspace-trust --skip-welcome --skip-release-notes \
+            --user-data-dir /tmp/user2 --extensions-dir /tmp/ext2 \
+            --extensionDevelopmentPath="$PWD/vscode-extension" --extensionTestsPath="$PWD/vscode-extension/test/real" /tmp/project 2>&1 | tee /tmp/out.txt
+          grep -q "ALL OK in VS Code" /tmp/out.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plevel-vscode-extension
+          path: dist/*.vsix
